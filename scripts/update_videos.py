@@ -46,8 +46,8 @@ def fetch_catalog(url):
                 "youtubetab": {"approximate_date": ["true"]},
             }, "http_headers": {"Accept-Language": language}}
             with YoutubeDL(localized_options) as youtube:
-                localized = {video.get("id"): video for video in entries(youtube.extract_info(url, download=False))}
-            for video in entries(catalog):
+                localized = {video.get("id"): video for video, _ in entries(youtube.extract_info(url, download=False))}
+            for video, _ in entries(catalog):
                 source = localized.get(video.get("id"), {})
                 if source.get("title"):
                     video.setdefault("titles", {})[language] = source["title"]
@@ -60,14 +60,30 @@ def fetch_catalog(url):
     return catalog
 
 
-def entries(info):
+def youtube_path(url):
+    if not isinstance(url, str):
+        return ""
+    parsed = urlparse(url)
+    if parsed.hostname not in ("www.youtube.com", "youtube.com", "m.youtube.com"):
+        return ""
+    return parsed.path.rstrip("/")
+
+
+def entries(info, in_shorts_tab=False):
     if not isinstance(info, dict):
         return
+    paths = [youtube_path(info.get(key)) for key in ("webpage_url", "original_url", "url")]
     if "entries" in info:
+        # yt-dlp returns a nested playlist for the channel's Shorts tab.
+        in_shorts_tab = in_shorts_tab or any(
+            re.fullmatch(r"/(?:@[^/]+|(?:channel|c|user)/[^/]+)/shorts", path)
+            for path in paths
+        )
         for child in info["entries"] or []:
-            yield from entries(child)
+            yield from entries(child, in_shorts_tab)
     else:
-        yield info
+        vid = info.get("id")
+        yield info, in_shorts_tab or bool(vid and f"/shorts/{vid}" in paths)
 
 
 def refresh(root=ROOT, fetch=None):
@@ -80,21 +96,32 @@ def refresh(root=ROOT, fetch=None):
         previous_titles = {video["id"]: video.get("titles", {}) for video in previous.get("items", [])}
         previous_dates = {video["id"]: video.get("date", "") for video in previous.get("items", [])}
         items = {}
-        for video in entries(catalog):
+        for video, is_short in entries(catalog):
             vid = video.get("id", "")
             if not re.fullmatch(r"[\w-]{11}", vid) or not video.get("title"):
                 continue
             if video.get("availability") in ("private", "premium_only", "subscriber_only", "needs_auth"):
                 continue
             timestamp = video.get("timestamp") or video.get("release_timestamp")
-            date = datetime.fromtimestamp(timestamp, timezone.utc).isoformat() if timestamp else previous_dates.get(vid, "")
+            duplicate = items.get(vid, {})
+            date = (
+                datetime.fromtimestamp(timestamp, timezone.utc).isoformat()
+                if timestamp else duplicate.get("date") or previous_dates.get(vid, "")
+            )
             items[vid] = {
                 "id": vid, "title": video["title"],
-                "titles": {**previous_titles.get(vid, {}), **video.get("titles", {}), "es": video["title"]},
-                "description": video.get("description") or "",
+                "titles": {
+                    **previous_titles.get(vid, {}),
+                    **duplicate.get("titles", {}),
+                    **video.get("titles", {}),
+                    "es": video["title"],
+                },
+                "description": video.get("description") or duplicate.get("description", ""),
                 "date": date,
                 "thumbnail": f"https://i.ytimg.com/vi/{vid}/hqdefault.jpg",
             }
+            if is_short or duplicate.get("kind") == "short":
+                items[vid]["kind"] = "short"
         if not items:
             raise ValueError("YouTube no devolvió videos públicos; se conserva el catálogo anterior.")
         data = {

@@ -5,7 +5,7 @@ import { t, useLanguage, localeFor } from "../services/i18n";
 import { Link, useSearchParams } from "react-router-dom";
 import { ArrowUpRight, FolderOpen, Play, Search } from "lucide-react";
 import { isNew } from "../services/newness";
-import { isLivestream, matches } from "../services/search";
+import { matches, videoCategory, videoCounts, type VideoFilter } from "../services/search";
 import { Data, Resource, asset, safeHref } from "../services/schema";
 import { useEffect, useMemo, useState } from "react";
 export function Empty({
@@ -114,7 +114,6 @@ export function NewBadge({ date }: { date: string }) {
   useLanguage();
   return isNew(date) ? <span className="new-badge">{t("NUEVO")}</span> : null;
 }
-type VideoFilter = "all" | "videos" | "live";
 const PAGE = 12;
 export function VideosView({ d, limit, browse }: { d: Data; limit?: number; browse?: boolean }) {
   const language = useLanguage();
@@ -127,23 +126,26 @@ export function VideosView({ d, limit, browse }: { d: Data; limit?: number; brow
   useEffect(() => {
     if (!focusId) return;
     setPlaying(focusId);
+    setFilter("all");
+    setQ("");
     const index = sorted.findIndex((v) => v.id === focusId);
     if (index >= shown) setShown(index + 1);
     setTimeout(() => document.getElementById("video-" + focusId)?.scrollIntoView({ behavior: "smooth", block: "center" }), 50);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [focusId]);
   const sorted = useMemo(() => [...d.videos.items].sort((a, b) => b.date.localeCompare(a.date)), [d.videos.items]);
-  const counts = useMemo(() => {
-    const live = sorted.filter((v) => isLivestream(v.title)).length;
-    return { all: sorted.length, live, videos: sorted.length - live };
-  }, [sorted]);
+  const counts = useMemo(() => videoCounts(sorted), [sorted]);
+  const filters: [VideoFilter, string][] = [
+    ["all", t("Todo")],
+    ["videos", t("Videos")],
+    ["shorts", "Shorts"],
+    ["live", t("Directos")],
+  ];
   const filtered = browse
-    ? sorted.filter((v) => {
-        const live = isLivestream(v.title);
-        if (filter === "live" && !live) return false;
-        if (filter === "videos" && live) return false;
-        return matches(q, videoTitle(v, language), v.title, v.description);
-      })
+    ? sorted.filter((v) =>
+        (filter === "all" || videoCategory(v) === filter) &&
+        matches(q, videoTitle(v, language), v.title, v.description)
+      )
     : sorted;
   const visible = filtered.slice(0, limit ?? (browse ? shown : undefined));
   return (
@@ -165,15 +167,15 @@ export function VideosView({ d, limit, browse }: { d: Data; limit?: number; brow
             </label>
           </div>
           <div className="chips">
-            {([["all", t("Todo")], ["videos", t("Videos")], ["live", t("Directos")]] as [VideoFilter, string][]).map(([id, name]) => (
+            {filters.map(([id, name]) => (
               <button key={id} aria-pressed={filter === id} onClick={() => { setFilter(id); setShown(PAGE); }}>
                 {name} <span className="chip-count">{counts[id]}</span>
               </button>
             ))}
           </div>
           <div className="section-heading">
-            <h2>{t("Videos")}</h2>
-            <small>{filtered.length} {t("videos")}</small>
+            <h2>{filter === "shorts" ? "Shorts" : t("Videos")}</h2>
+            <small>{filtered.length} {filter === "shorts" ? "Shorts" : t("videos")}</small>
           </div>
         </>
       )}
@@ -189,6 +191,8 @@ export function VideosView({ d, limit, browse }: { d: Data; limit?: number; brow
         <div className="grid">
           {visible.map((v) => {
             const title = videoTitle(v, language);
+            const category = videoCategory(v);
+            const watchUrl = "https://www.youtube.com/" + (category === "shorts" ? "shorts/" : "watch?v=") + v.id;
             return (
               <article className={"card" + (v.id === focusId ? " focused" : "")} key={v.id} id={"video-" + v.id}>
                 {playing === v.id ? (
@@ -208,15 +212,15 @@ export function VideosView({ d, limit, browse }: { d: Data; limit?: number; brow
                     <span>
                       <Play fill="currentColor" />
                     </span>
-                    {isLivestream(v.title) && <em className="live-badge">{t("DIRECTO")}</em>}
+                    {category === "live" && <em className="live-badge">{t("DIRECTO")}</em>}
                   </button>
                 )}
                 <div className="cardbody">
                   {v.date && <small>{new Date(v.date).toLocaleDateString(localeFor(language))} <NewBadge date={v.date} /></small>}
-                  <h3>{title}</h3><PersonalActions item={{id:v.id,title,url:"https://www.youtube.com/watch?v="+v.id,kind:"video"}} />
+                  <h3>{title}</h3><PersonalActions item={{id:v.id,title,url:watchUrl,kind:"video"}} />
                   <p>{v.description.slice(0, 160)}</p>
                   <a
-                    href={"https://www.youtube.com/watch?v=" + v.id}
+                    href={watchUrl}
                     target="_blank"
                     rel="noreferrer"
                   >{t("Abrir en YouTube ↗")}</a>
