@@ -87,6 +87,7 @@ export const schemas = {
         description: z.string(),
         date: z.string(),
         thumbnail: url,
+        kind: z.literal("short").optional(),
       }),
     ),
   }),

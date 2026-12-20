@@ -15,3 +15,18 @@ export function matches(query: string, ...fields: string[]): boolean {
 export function isLivestream(title: string): boolean {
   return /🔴|\bdirecto\b|\blive(stream)?\b|\bao vivo\b/i.test(title);
 }
+
+export type VideoCategory = "videos" | "shorts" | "live";
+export type VideoFilter = "all" | VideoCategory;
+type CategorizedVideo = { title: string; kind?: "short" };
+
+export function videoCategory(video: CategorizedVideo): VideoCategory {
+  if (video.kind === "short") return "shorts";
+  return isLivestream(video.title) ? "live" : "videos";
+}
+
+export function videoCounts(items: readonly CategorizedVideo[]): Record<VideoFilter, number> {
+  const counts = { all: items.length, videos: 0, shorts: 0, live: 0 };
+  for (const item of items) counts[videoCategory(item)]++;
+  return counts;
+}

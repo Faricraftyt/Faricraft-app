@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { isLivestream, matches, normalize } from "./search";
+import { isLivestream, matches, normalize, videoCategory, videoCounts } from "./search";
+import { schemas } from "./schema";
 import { _test, isNew } from "./newness";
 
 test("normalize ignores accents and case", () => {
@@ -34,4 +35,21 @@ test("previous visit survives reloads within the same visit", () => {
   const later = 1_000_000_000 + 2 * 60 * 60 * 1000;
   assert.equal(_test.readPrevious(storage, later), 1_000_000_000);
   assert.equal(_test.readPrevious(storage, later + 60_000), 1_000_000_000);
+});
+
+test("Shorts use explicit feed metadata and do not inflate Videos or Directos", () => {
+  const short = { title: "🔴 Live highlights", kind: "short" } as const;
+  const regular = { title: "Un video con #Shorts en el título" };
+  const live = { title: "Directo 🔴 Minecraft" };
+  assert.equal(videoCategory(short), "shorts");
+  assert.equal(videoCategory(regular), "videos");
+  assert.equal(videoCategory(live), "live");
+  assert.deepEqual(videoCounts([short, regular, live]), { all: 3, videos: 1, shorts: 1, live: 1 });
+});
+
+test("the video schema accepts legacy feeds and preserves Shorts metadata", () => {
+  const item = { id: "short123456", title: "Clip", description: "", date: "", thumbnail: "" };
+  const data = schemas.videos.parse({ updatedAt: null, error: null, items: [item, { ...item, kind: "short" }] });
+  assert.equal(data.items[0].kind, undefined);
+  assert.equal(data.items[1].kind, "short");
 });
